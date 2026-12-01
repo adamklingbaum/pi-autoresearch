@@ -536,6 +536,75 @@ test("invalid budget amounts fail before autoresearch starts", async () => {
   }
 });
 
+test("a budget pause aborts the run, records its tail at settlement, and excludes paused chat", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-tail-"));
+  try {
+    const branch = [];
+    const harness = createHarness({ cwd, branch });
+    await harness.commands.get("autoresearch").handler("--budget-usd 1 improve latency", harness.ctx);
+    await harness.handlers.get("agent_start")({}, harness.ctx);
+    branch.push({ type: "usage", usage: { cost: { total: 1 } } });
+    await harness.handlers.get("turn_end")(
+      { outcome: "completed", entries: [], continue: false, toolResults: [] }, harness.ctx,
+    );
+    assert.equal(harness.aborted(), true);
+    assert.ok(!harness.activeTools().includes("run_experiment"));
+
+    branch.push({ type: "usage", usage: { cost: { total: 0.5 } } });
+    await harness.handlers.get("agent_settled")({ aborted: true }, harness.ctx);
+    assert.match(harness.widgets.at(-1).widget.join("\n"), /\$1\.50 \/ \$1\.00/);
+
+    await harness.handlers.get("agent_start")({}, harness.ctx);
+    branch.push({ type: "usage", usage: { cost: { total: 2 } } });
+    await harness.handlers.get("agent_settled")({ aborted: false }, harness.ctx);
+    const budget = JSON.parse(await readFile(join(cwd, ".auto/model-budget.json"), "utf8"));
+    assert.equal(budget.spentUsd, 1.5);
+    assert.equal(budget.checkpoint, undefined);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("misplaced or unsupported budget flags fail with usage instead of becoming the goal", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-usage-"));
+  try {
+    const harness = createHarness({ cwd });
+    for (const args of [
+      "improve latency --budget-usd 10",
+      "--budget-usd=10 improve latency",
+      "on --budget-usd 10",
+      "--budget-usd 10 pause",
+      "--budget-usd 10 off",
+      "--budget-usd 10 export",
+      "--budget-usd 10 on",
+    ]) {
+      await harness.commands.get("autoresearch").handler(args, harness.ctx);
+      assert.match(harness.notifications.at(-1).message, /--budget-usd <amount> <goal>/, args);
+    }
+    assert.equal(harness.sentMessages.length, 0);
+    assert.equal(harness.appendedEntries.length, 0);
+    assert.equal(existsSync(join(cwd, ".auto/model-budget.json")), false);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("an unreadable model budget file pauses with its path", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-corrupt-"));
+  try {
+    await mkdir(join(cwd, ".auto"), { recursive: true });
+    await writeFile(join(cwd, ".auto/model-budget.json"), "{not json");
+    const harness = createHarness({ cwd });
+    await harness.commands.get("autoresearch").handler("improve latency", harness.ctx);
+    assert.equal(harness.sentMessages.length, 0);
+    const widget = harness.widgets.at(-1).widget.join("\n");
+    assert.match(widget, /autoresearch paused/);
+    assert.ok(widget.includes(join(cwd, ".auto/model-budget.json")));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("a budget pause during setup can resume with a higher budget", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-setup-"));
   try {

@@ -65,7 +65,6 @@ export function updateModelBudget(
 
     const spentUsd = budget.spentUsd;
     const reached = limitUsd !== undefined && spentUsd + Number.EPSILON * limitUsd >= limitUsd;
-    if (reached && budget.checkpoint?.sessionId === sessionId) delete budget.checkpoint;
     const nextContents = JSON.stringify(budget) + "\n";
     if (contents !== nextContents) {
       ensureParentDir(filePath);
@@ -79,6 +78,6 @@ export function updateModelBudget(
     }
     return reached ? `Model budget reached ($${spentUsd.toFixed(2)} / $${limitUsd.toFixed(2)})` : null;
   } catch (error) {
-    return `Could not track the model budget: ${error instanceof Error ? error.message : String(error)}`;
+    return `Could not track the model budget in ${filePath} (fix or delete this file): ${error instanceof Error ? error.message : String(error)}`;
   }
 }

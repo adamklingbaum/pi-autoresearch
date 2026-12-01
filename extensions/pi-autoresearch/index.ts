@@ -58,7 +58,7 @@ import {
   buildAutoresearchCompactionSummary,
 } from "./compaction.ts";
 import { resolveAutoresearchShortcuts, SHORTCUT_ACTIONS } from "./shortcuts.ts";
-import { getAutoresearchArgumentCompletions, isHelpRequest, renderAutoresearchHelp } from "./commands.ts";
+import { getAutoresearchArgumentCompletions, isHelpRequest, isSubcommandName, renderAutoresearchHelp } from "./commands.ts";
 import { modelBudgetPath, updateModelBudget } from "./model-budget.ts";
 import { sessionFilePath, sessionFileCandidates, ensureParentDir, AUTO_DIR } from "./paths.ts";
 import {
@@ -209,6 +209,7 @@ interface AutoresearchRuntime {
 }
 
 const AUTORESEARCH_RESUME_MESSAGE = "pi-autoresearch.resume";
+const BUDGET_USAGE = "Use /autoresearch --budget-usd <amount> <goal> or /autoresearch resume --budget-usd <amount>.";
 
 interface AutoresearchResumeDetails {
   turn: number;
@@ -1261,7 +1262,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
 
     const nowActive = isLoopActive(runtime.loop);
     // If the pause aborts a turn, its last usage can arrive before settlement.
-    if (wasActive && !nowActive && event.type !== "model_budget_reached" && !effects.some((effect) => effect.type === "abort")) {
+    if (wasActive && !nowActive && !effects.some((effect) => effect.type === "abort")) {
       runtime.modelBudgetStop = trackModelBudget(ctx, false);
     }
     if (nowActive && runtime.iterationStartedAt === undefined) runtime.iterationStartedAt = Date.now();
@@ -1293,7 +1294,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
     const reason = trackModelBudget(ctx, true);
     if (!reason) return false;
     runtime.modelBudgetStop = reason;
-    dispatchLoop(ctx, { type: "model_budget_reached", reason });
+    dispatchLoop(ctx, { type: "model_budget_reached", reason, inActiveRun: !ctx.isIdle() });
     return true;
   };
 
@@ -3398,12 +3399,17 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
         }
         const rest = trimmedArgs.slice(budgetFlag[0].length).trimStart();
         if (budgetFlag[1] && rest) {
-          ctx.ui.notify("Use /autoresearch resume --budget-usd <amount> without a goal.", "error");
+          ctx.ui.notify(BUDGET_USAGE, "error");
           return;
         }
         trimmedArgs = budgetFlag[1] ?? rest;
       }
       const command = trimmedArgs.toLowerCase();
+      if (/(?:^|\s)--budget-usd(?:[\s=]|$)/i.test(trimmedArgs) ||
+          (budgetFlag && !budgetFlag[1] && command !== "" && (command === "on" || isSubcommandName(command) || isHelpRequest(command)))) {
+        ctx.ui.notify(BUDGET_USAGE, "error");
+        return;
+      }
 
       if (!budgetFlag && isHelpRequest(command)) {
         ctx.ui.notify(renderAutoresearchHelp(), "info");
@@ -3489,8 +3495,10 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
 
       runtime.modelBudgetStop = trackModelBudget(ctx, true, overrideUsd);
       if (runtime.modelBudgetStop) {
+        const wasRunning = runtime.loop.phase === "running";
         recordAutoresearchActivation(workDir, false, true);
         dispatchLoop(ctx, { type: "model_budget_reached", reason: runtime.modelBudgetStop }, { forceSyncTools: true });
+        if (!wasRunning) trackModelBudget(ctx, false);
         updateWidget(ctx);
         return;
       }

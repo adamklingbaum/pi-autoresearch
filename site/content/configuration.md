@@ -28,7 +28,7 @@ The optional `.auto/config.json` file lives under the Pi session directory. Path
 
 Use `/autoresearch --budget-usd 10 <goal>` to override `maxModelCostUsd` for the experiment. If the budget runs out, use `/autoresearch resume --budget-usd 15` to raise the total threshold to $15. Plain resume keeps the recorded spend and threshold.
 
-Autoresearch checks Pi's recorded spend at turn boundaries. Spend can exceed the threshold between checks. External benchmark costs count only if Pi records them.
+Autoresearch checks Pi's recorded spend at turn boundaries. Spend can exceed the threshold between checks. When the threshold is reached, autoresearch aborts the current run and records its remaining spend when the run settles. External benchmark costs count only if Pi records them.
 
 ## Session files
 

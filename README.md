@@ -442,7 +442,7 @@ Set `maxModelCostUsd` in `.auto/config.json` to pause the loop at a dollar thres
 /autoresearch resume --budget-usd 15
 ```
 
-Pi checks recorded model spend at turn boundaries. Spend can exceed the threshold between checks. The amount excludes benchmark infrastructure and other charges that Pi does not record.
+Pi checks recorded model spend at turn boundaries. Spend can exceed the threshold between checks. When the threshold is reached, autoresearch aborts the current run and records its remaining spend when the run settles. The amount excludes benchmark infrastructure and other charges that Pi does not record.
 
 Autoresearch saves the spend and flag override in `.auto/model-budget.json`. Resume, reload, and new metric segments keep the recorded spend. If the threshold is reached, raise it before resuming. The `clear` command removes the recorded budget along with the run log.
 

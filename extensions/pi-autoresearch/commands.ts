@@ -68,7 +68,7 @@ export function renderAutoresearchHelp(): string {
   ].join("\n");
 }
 
-function isSubcommandName(typed: string): boolean {
+export function isSubcommandName(typed: string): boolean {
   return SUBCOMMANDS.some((subcommand) => subcommand.name === typed);
 }
 
