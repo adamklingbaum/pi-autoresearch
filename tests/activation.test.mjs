@@ -589,6 +589,29 @@ test("misplaced or unsupported budget flags fail with usage instead of becoming 
   }
 });
 
+test("budget flags on an active loop leave the budget unchanged and explain how to change it", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-active-"));
+  try {
+    await mkdir(join(cwd, ".auto"), { recursive: true });
+    await writeFile(join(cwd, ".auto/prompt.md"), "# Rules\n");
+    const harness = createHarness({ cwd });
+    await harness.commands.get("autoresearch").handler("improve latency", harness.ctx);
+    const budgetPath = join(cwd, ".auto/model-budget.json");
+    const before = existsSync(budgetPath) ? await readFile(budgetPath, "utf8") : undefined;
+    const sentBefore = harness.sentMessages.length;
+    for (const args of ["--budget-usd 5 improve latency", "resume --budget-usd 5"]) {
+      await harness.commands.get("autoresearch").handler(args, harness.ctx);
+      const message = harness.notifications.at(-1).message;
+      assert.match(message, /budget was not changed/i, args);
+      assert.match(message, /\/autoresearch pause.*\/autoresearch resume --budget-usd 5/s, args);
+    }
+    assert.equal(harness.sentMessages.length, sentBefore);
+    assert.equal(existsSync(budgetPath) ? await readFile(budgetPath, "utf8") : undefined, before);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("an unreadable model budget file pauses with its path", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-corrupt-"));
   try {

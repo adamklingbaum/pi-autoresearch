@@ -3489,7 +3489,9 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
       }
 
       if (isAutoresearchActive(runtime)) {
-        ctx.ui.notify("Autoresearch already active — use '/autoresearch pause' to pause or finalize to stop", "info");
+        ctx.ui.notify(budgetFlag
+          ? `Autoresearch already active — the model budget was not changed. Use '/autoresearch pause', then '/autoresearch resume --budget-usd ${budgetFlag[2]}'.`
+          : "Autoresearch already active — use '/autoresearch pause' to pause or finalize to stop", "info");
         return;
       }
 
