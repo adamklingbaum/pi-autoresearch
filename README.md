@@ -58,7 +58,7 @@ Then start the loop inside pi:
 | `/autoresearch resume` | Resume a paused session without resetting its baseline or history. |
 | `/autoresearch off` | Legacy alias: pauses rather than turning off when `.auto/prompt.md` exists. |
 | `/autoresearch finalize` | Stop the loop (including a paused loop), then load the finalize skill when experiments exist. A recorded finalization stays stopped even if the playbook remains. |
-| `/autoresearch clear` | Delete `.auto/log.jsonl` and reset results; remains visibly paused when the playbook exists. |
+| `/autoresearch clear` | Delete `.auto/log.jsonl` and `.auto/model-budget.json` and reset results; remains visibly paused when the playbook exists. |
 | `/autoresearch export` | Open a live dashboard in your browser. Auto-updates as experiments run. |
 | `/autoresearch dashboard` | Open the fullscreen scrollable dashboard overlay in the terminal. Navigate with `↑`/`↓`/`j`/`k`, `PageUp`/`PageDown`/`u`/`d`, `g`/`G` for top/bottom, `Escape` or `q` to close. |
 
