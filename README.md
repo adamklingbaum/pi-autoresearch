@@ -435,24 +435,25 @@ For reproducible installs, pin a version you have reviewed, for example `pi inst
 
 ## Controlling costs
 
-Set `maxModelCostUsd` in `.auto/config.json` to pause the loop at a dollar threshold. To override the configuration for an experiment, pass a flag:
-
-```text
-/autoresearch --budget-usd 10 optimize unit test runtime
-/autoresearch resume --budget-usd 15
-```
-
-Pi checks recorded model spend at turn boundaries. Spend can exceed the threshold between checks. When the threshold is reached, autoresearch aborts the current run and records its remaining spend when the run settles. The amount excludes benchmark infrastructure and other charges that Pi does not record.
-
-Autoresearch saves the spend and flag override in `.auto/model-budget.json`. Resume, reload, and new metric segments keep the recorded spend. If the threshold is reached, raise it before resuming. The `clear` command removes the recorded budget along with the run log.
+Autoresearch loops run autonomously and can burn through tokens. Three ways to cap spend:
 
 - **API key limits** — most providers let you set per-key or monthly budgets. Check your provider's dashboard.
-- **`maxIterations`** — limit experiments per segment in `.auto/config.json`:
+- **`maxIterations`** — cap experiments per session in `.auto/config.json`:
    ```json
    {
      "maxIterations": 30
    }
    ```
+- **`maxModelCostUsd`** — set a dollar budget for the model calls that Pi records. Set it in `.auto/config.json` or pass `--budget-usd` to override it for an experiment:
+
+   ```text
+   /autoresearch --budget-usd 10 optimize unit test runtime
+   /autoresearch resume --budget-usd 15
+   ```
+
+   Autoresearch checks the budget after each turn and pauses when you reach it. A turn can put you over budget. Autoresearch also records any costs Pi reports while the run stops. Charges from running the benchmark, such as cloud compute, are separate.
+
+   Autoresearch saves spending and the flag override in `.auto/model-budget.json`. Resume, reload, and new metric segments keep the recorded spend. If you reach the budget, raise it before resuming. The `clear` command removes the budget file and the run log.
 
 ## License
 
