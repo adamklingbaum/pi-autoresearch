@@ -57,6 +57,12 @@ export function renderAutoresearchHelp(): string {
     "",
     ...describedLines([FREE_TEXT, ...SUBCOMMANDS]),
     "",
+    "Set a model-spend pause threshold:",
+    "  /autoresearch --budget-usd <amount> <goal>",
+    "  /autoresearch resume --budget-usd <amount>",
+    "The flag overrides maxModelCostUsd in .auto/config.json. Resume keeps accrued spend.",
+    "Pi checks recorded spend at turn boundaries. Spend can exceed the threshold between checks.",
+    "",
     "Examples:",
     ...EXAMPLES.map((example) => `  ${example}`),
   ].join("\n");

@@ -311,6 +311,7 @@ Create `.auto/config.json` in your pi session directory to customize behavior:
 |-------|------|-------------|
 | `workingDir` | string | Override the directory for all autoresearch operations — file I/O, command execution, and git. Supports absolute or relative paths (resolved against the pi session cwd). The config file itself always stays under the session cwd. Fails if the directory doesn't exist. |
 | `maxIterations` | number | Maximum experiments before auto-stopping. The agent is told to stop and won't run more experiments until a new segment is initialized. |
+| `maxModelCostUsd` | positive number | Pause threshold for estimated Pi model spend, in US dollars. |
 | `compactEvery` | number | Optional periodic deterministic compaction cadence: every N logged experiments, emit a lossless persisted-state compaction boundary (`firstKeptEntryId: null`) so each window starts with fresh context. |
 | `compactAtPercent` | number \| `false` | Context-window percentage ceiling for deterministic compaction between experiments (default `70`). Set `0` or `false` to disable. |
 | `compactAtTokens` | number \| `false` | Optional absolute token ceiling override instead of `compactAtPercent`. Set `0` or `false` to disable automatic compaction. |
@@ -434,10 +435,19 @@ For reproducible installs, pin a version you have reviewed, for example `pi inst
 
 ## Controlling costs
 
-Autoresearch loops run autonomously and can burn through tokens. Two ways to cap spend:
+Set `maxModelCostUsd` in `.auto/config.json` to pause the loop at a dollar threshold. To override the configuration for an experiment, pass a flag:
+
+```text
+/autoresearch --budget-usd 10 optimize unit test runtime
+/autoresearch resume --budget-usd 15
+```
+
+Pi checks recorded model spend at turn boundaries. Spend can exceed the threshold between checks. The amount excludes benchmark infrastructure and other charges that Pi does not record.
+
+Autoresearch saves the spend and flag override in `.auto/model-budget.json`. Resume, reload, and new metric segments keep the recorded spend. If the threshold is reached, raise it before resuming. The `clear` command removes the recorded budget along with the run log.
 
 - **API key limits** — most providers let you set per-key or monthly budgets. Check your provider's dashboard.
-- **`maxIterations`** — cap experiments per session in `.auto/config.json`:
+- **`maxIterations`** — limit experiments per segment in `.auto/config.json`:
    ```json
    {
      "maxIterations": 30

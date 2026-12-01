@@ -17,11 +17,18 @@ The optional `.auto/config.json` file lives under the Pi session directory. Path
 | --- | --- | --- |
 | `workingDir` | string | Runs file operations, Git, hooks, and experiments in another existing directory. Relative paths resolve from the Pi session directory. |
 | `maxIterations` | number | Stops continuation after this many logged experiments, visibly pausing playbook-backed sessions. Start a new segment or raise the limit to continue. |
+| `maxModelCostUsd` | positive number | Pause threshold for estimated Pi model spend, in US dollars. |
 | `compactEvery` | number | Optional periodic deterministic compaction cadence: every N logged experiments, emit a lossless persisted-state compaction boundary (`firstKeptEntryId: null`). |
 | `compactAtPercent` | number \| `false` | Context-window percentage ceiling for deterministic compaction between experiments (default `70`). Set `0` or `false` to disable. |
 | `compactAtTokens` | number \| `false` | Optional absolute token ceiling override instead of `compactAtPercent`. Set `0` or `false` to disable automatic compaction. |
 
 > **Important:** The config file remains in the session directory even when `workingDir` points elsewhere.
+
+### Model budget
+
+Use `/autoresearch --budget-usd 10 <goal>` to override `maxModelCostUsd` for the experiment. If the budget runs out, use `/autoresearch resume --budget-usd 15` to raise the total threshold to $15. Plain resume keeps the recorded spend and threshold.
+
+Autoresearch checks Pi's recorded spend at turn boundaries. Spend can exceed the threshold between checks. External benchmark costs count only if Pi records them.
 
 ## Session files
 
@@ -32,6 +39,7 @@ The create skill writes the two required files. Add ideas, checks, and hooks onl
 | `.auto/prompt.md` | Generated | Objective, metric, scope, constraints, tried ideas, dead ends, and useful findings. This is the handoff across context resets. |
 | `.auto/measure.sh` | Generated | Runs the benchmark and prints one or more `METRIC name=number` lines. |
 | `.auto/log.jsonl` | Managed | Append-only session history. Do not hand-edit it while a session is running. |
+| `.auto/model-budget.json` | Managed | Recorded model spend, budget override, and Pi session checkpoint. The `clear` command removes this file. |
 | `.auto/ideas.md` | Optional | A backlog for promising optimizations that are too complex or distracting to pursue immediately. Resuming agents prune tried ideas and experiment with what remains. |
 | `.auto/checks.sh` | Optional | Tests, type checks, or lint that run after a passing benchmark. A failure blocks the keep without changing the measured metric. |
 | `.auto/hooks/before.sh` | Optional | Receives session JSON before the next iteration. Stdout becomes a steer message for the agent. |
@@ -104,7 +112,7 @@ For reproducible installs, pin a version you have reviewed, for example:
 pi install npm:pi-autoresearch@1.7.0
 ```
 
-Published npm releases include provenance attestations. Provider-side spending limits and `maxIterations` can bound the cost of an unattended session.
+Published npm releases include provenance attestations. Use provider-enforced limits if you need a strict cap on provider spend.
 
 ## Keyboard shortcuts (opt-in)
 
