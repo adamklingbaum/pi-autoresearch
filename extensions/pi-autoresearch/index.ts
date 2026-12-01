@@ -3401,7 +3401,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
       const { args: trimmedArgs, budget } = parsed;
       const command = trimmedArgs.toLowerCase();
 
-      if (!budget && isHelpRequest(command)) {
+      if (isHelpRequest(command)) {
         ctx.ui.notify(renderAutoresearchHelp(), "info");
         return;
       }

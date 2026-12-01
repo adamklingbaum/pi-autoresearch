@@ -32,6 +32,12 @@ Autoresearch checks Pi's recorded spend after turns. A turn can put you over bud
 
 Autoresearch counts model calls from the experiment kickoff. Spend from before kickoff or while the experiment is paused is excluded. Reload and new metric segments keep the recorded spend. To continue in another Pi session, pause or close the current session first.
 
+Only one Pi session at a time can own the budget. If a session that owns the budget exits without closing (for example, after a crash), other sessions report that the budget is in use. To recover:
+
+1. Reopen the owning Pi session. This saves its spend and lets you pause or close it.
+2. If you cannot reopen it, first make sure that its Pi process is gone. Then remove only the `checkpoint` field from `.auto/model-budget.json`. This keeps the recorded spend. Spend from the lost session after its last update is not counted.
+3. If the error names `.auto/model-budget.json.lock` and no Pi process is updating the budget, delete that lock file. The recorded spend is kept.
+
 Autoresearch keeps the budget file local and leaves it out of automatic experiment commits. The `clear` command removes it with the run log.
 
 ## Session files

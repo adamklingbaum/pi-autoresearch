@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -535,6 +536,93 @@ test("a second Pi session cannot replace an active budget checkpoint", async () 
   }
 });
 
+test("a budget checkpoint left by a lost Pi session explains recovery and keeps recorded spend", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-orphan-"));
+  try {
+    const budgetPath = join(cwd, ".auto/model-budget.json");
+    const firstBranch = [];
+    const first = createHarness({ cwd, sessionId: "first", branch: firstBranch });
+    await first.commands.get("autoresearch").handler("--budget-usd 10 improve latency", first.ctx);
+    firstBranch.push({ type: "usage", usage: { cost: { total: 3 } } });
+    await first.handlers.get("turn_end")(
+      { outcome: "completed", entries: [], continue: false, toolResults: [] }, first.ctx,
+    );
+
+    const second = createHarness({ cwd, sessionId: "second" });
+    await second.commands.get("autoresearch").handler("resume", second.ctx);
+    assert.equal(second.sentMessages.length, 0);
+    const message = second.notifications.at(-1).message;
+    assert.match(message, /\(first\)/);
+    assert.match(message, /reopen that session/);
+    assert.ok(message.includes(`"checkpoint" field from ${budgetPath}`));
+
+    const { checkpoint, ...withoutCheckpoint } = JSON.parse(await readFile(budgetPath, "utf8"));
+    assert.equal(checkpoint.sessionId, "first");
+    await writeFile(budgetPath, JSON.stringify(withoutCheckpoint));
+    await second.commands.get("autoresearch").handler("resume", second.ctx);
+    assert.equal(second.sentMessages.length, 1);
+    const budget = JSON.parse(await readFile(budgetPath, "utf8"));
+    assert.equal(budget.spentUsd, 3);
+    assert.equal(budget.checkpoint.sessionId, "second");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("the budget owner waits out a short lock held elsewhere instead of pausing", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-contention-"));
+  try {
+    const lockPath = join(cwd, ".auto/model-budget.json.lock");
+    const branch = [];
+    const harness = createHarness({ cwd, branch });
+    await harness.commands.get("autoresearch").handler("--budget-usd 10 improve latency", harness.ctx);
+    await harness.handlers.get("agent_start")({}, harness.ctx);
+    branch.push({ type: "usage", usage: { cost: { total: 2 } } });
+
+    await writeFile(lockPath, "");
+    const releaser = spawn(process.execPath, [
+      "-e", "setTimeout(() => require('node:fs').rmSync(process.argv[1]), 100)", lockPath,
+    ]);
+    const released = new Promise((resolve) => releaser.on("exit", resolve));
+    await harness.handlers.get("turn_end")(
+      { outcome: "completed", entries: [], continue: false, toolResults: [] }, harness.ctx,
+    );
+    await released;
+    assert.equal(harness.aborted(), false);
+    assert.ok(harness.activeTools().includes("run_experiment"));
+
+    branch.push({ type: "usage", usage: { cost: { total: 1 } } });
+    await harness.handlers.get("session_shutdown")({}, harness.ctx);
+    const budget = JSON.parse(await readFile(join(cwd, ".auto/model-budget.json"), "utf8"));
+    assert.equal(budget.spentUsd, 3);
+    assert.equal(budget.checkpoint, undefined);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a lock left by a lost Pi process explains recovery and keeps recorded spend", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-stale-lock-"));
+  try {
+    const budgetPath = join(cwd, ".auto/model-budget.json");
+    const lockPath = `${budgetPath}.lock`;
+    await mkdir(join(cwd, ".auto"), { recursive: true });
+    await writeFile(budgetPath, JSON.stringify({ spentUsd: 4 }));
+    await writeFile(lockPath, "");
+    const harness = createHarness({ cwd });
+    await harness.commands.get("autoresearch").handler("resume", harness.ctx);
+    assert.equal(harness.sentMessages.length, 0);
+    assert.ok(harness.widgets.at(-1).widget.join("\n").includes(`delete that lock file`));
+
+    await rm(lockPath);
+    await harness.commands.get("autoresearch").handler("resume --budget-usd 10", harness.ctx);
+    assert.equal(harness.sentMessages.length, 1);
+    assert.equal(JSON.parse(await readFile(budgetPath, "utf8")).spentUsd, 4);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("a one-cent model budget pauses at exactly one cent after prior spend", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-precision-"));
   try {
@@ -632,6 +720,7 @@ test("misplaced or unsupported budget flags fail with usage instead of becoming 
       "--budget-usd 10 off",
       "--budget-usd 10 export",
       "--budget-usd 10 on",
+      "--budget-usd 10",
     ]) {
       await harness.commands.get("autoresearch").handler(args, harness.ctx);
       assert.match(harness.notifications.at(-1).message, /--budget-usd <amount> <goal>/, args);

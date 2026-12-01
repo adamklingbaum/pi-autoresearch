@@ -39,9 +39,11 @@ const EXAMPLES = [
 const NAME_GUTTER = 2;
 const BUDGET_FLAG = "--budget-usd";
 const BUDGET_USAGE = "Use /autoresearch --budget-usd <amount> <goal> or /autoresearch resume --budget-usd <amount>.";
+const COMMAND_WHITESPACE = /\s+/;
+const DECIMAL_AMOUNT = /^(?:\d+|\d*\.\d+)$/;
 
 function takeWord(text: string): [word: string, rest: string] {
-  const end = text.search(/\s/);
+  const end = text.search(COMMAND_WHITESPACE);
   return end < 0 ? [text, ""] : [text.slice(0, end), text.slice(end).trimStart()];
 }
 
@@ -50,19 +52,20 @@ export function parseAutoresearchArgs(input: string): { args: string; budget?: {
   const [first, rest] = takeWord(text);
   const resume = first.toLowerCase() === "resume";
   const [flag, valueAndGoal] = resume ? takeWord(rest) : [first, rest];
-  const hasFlag = (args: string) => args.toLowerCase().split(/\s+/).some((word) =>
+  const hasFlag = (args: string) => args.toLowerCase().split(COMMAND_WHITESPACE).some((word) =>
     word === BUDGET_FLAG || word.startsWith(`${BUDGET_FLAG}=`),
   );
   if (flag.toLowerCase() !== BUDGET_FLAG) return hasFlag(text) ? { error: BUDGET_USAGE } : { args: text };
 
   const [amount, goal] = takeWord(valueAndGoal);
   const usd = Number(amount);
-  if (!/^(?:\d+|\d*\.\d+)$/.test(amount) || !Number.isFinite(usd) || usd <= 0) {
+  if (!DECIMAL_AMOUNT.test(amount) || !Number.isFinite(usd) || usd <= 0) {
     return { error: "--budget-usd requires a positive dollar amount." };
   }
 
   const command = goal.toLowerCase();
-  if (hasFlag(goal) || (goal && (resume || command === "on" || isSubcommandName(command) || isHelpRequest(command)))) {
+  const unsupportedGoal = resume ? goal !== "" : isHelpRequest(command) || command === "on" || isSubcommandName(command);
+  if (hasFlag(goal) || unsupportedGoal) {
     return { error: BUDGET_USAGE };
   }
   return { args: resume ? "resume" : goal, budget: { amount, usd } };

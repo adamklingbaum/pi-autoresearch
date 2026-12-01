@@ -21,6 +21,10 @@ export type BudgetStop =
 // two larger session totals. Persist dollars for compatibility with old files.
 const NANODOLLARS_PER_USD = 1_000_000_000;
 const nanodollars = (usd: number) => Math.round(usd * NANODOLLARS_PER_USD);
+// Another session holds the lock only for one synchronous read and write.
+const LOCK_WAIT_MS = 1_000;
+const LOCK_RETRY_MS = 10;
+const lockRetrySleeper = new Int32Array(new SharedArrayBuffer(4));
 
 export function modelBudgetPath(workDir: string): string {
   return join(workDir, AUTO_DIR, "model-budget.json");
@@ -54,13 +58,20 @@ export function updateModelBudget(
   try {
     ensureParentDir(filePath);
     // The exclusive file serializes updates and becomes the snapshot on commit.
-    try {
-      const lock = openSync(lockPath, "wx");
-      ownsLock = true;
-      closeSync(lock);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      return { type: "error", message: `The model budget is locked at ${lockPath}. Try again after the update finishes.` };
+    for (const deadline = Date.now() + LOCK_WAIT_MS; !ownsLock;) {
+      try {
+        closeSync(openSync(lockPath, "wx"));
+        ownsLock = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (Date.now() >= deadline) {
+          return {
+            type: "error",
+            message: `The model budget is locked at ${lockPath}. If no Pi process is updating it, delete that lock file; the recorded spend in ${filePath} is kept.`,
+          };
+        }
+        Atomics.wait(lockRetrySleeper, 0, 0, LOCK_RETRY_MS);
+      }
     }
     let contents: string | undefined;
     try {
@@ -89,7 +100,11 @@ export function updateModelBudget(
     }
     if (checkpoint && checkpoint.sessionId !== sessionId) {
       if (action.type === "close") return null;
-      return { type: "error", message: "The model budget is in use by another Pi session. Pause or close that session first." };
+      return {
+        type: "error",
+        message: `The model budget is in use by another Pi session (${checkpoint.sessionId}). Pause or close that session first. ` +
+          `If its process is gone, reopen that session to save its spend; if you cannot, remove only the "checkpoint" field from ${filePath} to keep the recorded spend.`,
+      };
     }
     if (action.type === "clear") {
       rmSync(filePath, { force: true });
