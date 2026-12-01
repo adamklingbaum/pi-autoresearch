@@ -186,7 +186,7 @@ chmod +x .auto/hooks/before.sh .auto/hooks/after.sh
 - **`/autoresearch resume`** — Resume without erasing history or resetting the baseline.
 - **`/autoresearch off`** — Legacy alias; pauses when the playbook exists rather than silently turning off.
 - **`/autoresearch finalize`** — Stop the loop, then turn kept experiments into reviewable branches with the finalize skill. Finalization remains stopped even with the playbook present.
-- **`/autoresearch clear`** — Delete the log and reset results; remains visibly paused if the playbook exists. Delete `.auto/` or finalize to stop a playbook-backed session.
+- **`/autoresearch clear`** — Delete the log and model budget file and reset results; remains visibly paused if the playbook exists. Delete `.auto/` or finalize to stop a playbook-backed session.
 - **`/autoresearch export`** — Open the live browser dashboard and export a shareable result image.
 - **`/autoresearch dashboard`** — Open the fullscreen, scrollable dashboard in the terminal.
 - **`/autoresearch help`** — List the subcommands and examples without activating autoresearch mode.
