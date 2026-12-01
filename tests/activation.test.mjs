@@ -15,7 +15,7 @@ const ACTIVATION_ENTRY = "pi-autoresearch.activation";
 const AUTORESEARCH_TOOLS = ["init_experiment", "run_experiment"];
 const FINALIZE_KICKOFF = { content: "/skill:autoresearch-finalize", options: { expandPromptTemplates: true } };
 
-function createHarness({ cwd, branch = [], initialActiveTools = [], busy = false, sessionId = `test:${cwd}` }) {
+function createHarness({ cwd, branch = [], initialActiveTools = [], busy = false, sessionId = `test:${cwd}`, onWaitForIdle }) {
   const commands = new Map();
   const handlers = new Map();
   const messageRenderers = new Map();
@@ -76,6 +76,7 @@ function createHarness({ cwd, branch = [], initialActiveTools = [], busy = false
     },
     // Stands in for pi letting the current run finish, or wind down after an abort.
     async waitForIdle() {
+      await onWaitForIdle?.();
       agentBusy = false;
     },
     sessionManager: {
@@ -469,19 +470,6 @@ for (const { spend, shouldContinue } of [
         const widget = harness.widgets.at(-1).widget.join("\n");
         assert.match(widget, /autoresearch paused/);
         assert.match(widget, /\$10\.00/);
-
-        const reloaded = createHarness({ cwd, branch });
-        await reloaded.handlers.get("session_start")({}, reloaded.ctx);
-        await reloaded.commands.get("autoresearch").handler("resume", reloaded.ctx);
-        assert.equal(reloaded.sentMessages.length, 0, "resume at the budget must not send a kickoff");
-        assert.match(reloaded.widgets.at(-1).widget.join("\n"), /autoresearch paused/);
-
-        await reloaded.commands.get("autoresearch").handler("resume --budget-usd 15", reloaded.ctx);
-        assert.equal(reloaded.sentMessages.length, 1);
-        assert.doesNotMatch(reloaded.sentMessages[0].content, /--budget-usd/);
-        branch.push({ type: "usage", usage: { cost: { total: 5 } } });
-        await reloaded.handlers.get("agent_before_settle")(boundary, reloaded.ctx);
-        assert.match(reloaded.widgets.at(-1).widget.join("\n"), /\$15\.00 \/ \$15\.00/);
       }
     } finally {
       await rm(cwd, { recursive: true, force: true });
@@ -516,6 +504,73 @@ test("the configured model budget carries spend between Pi sessions", async () =
     );
     assert.notEqual(settle?.continue, true);
     assert.match(second.widgets.at(-1).widget.join("\n"), /\$10\.00 \/ \$10\.00/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a second Pi session cannot replace an active budget checkpoint", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-owner-"));
+  try {
+    const firstBranch = [];
+    const first = createHarness({ cwd, sessionId: "first", branch: firstBranch });
+    await first.commands.get("autoresearch").handler("--budget-usd 10 improve latency", first.ctx);
+    firstBranch.push({ type: "usage", usage: { cost: { total: 8 } } });
+
+    const second = createHarness({ cwd, sessionId: "second" });
+    await second.commands.get("autoresearch").handler("resume", second.ctx);
+    assert.equal(second.sentMessages.length, 0);
+    assert.match(second.notifications.at(-1).message, /another Pi session/);
+    await second.commands.get("autoresearch").handler("clear", second.ctx);
+    assert.match(second.notifications.at(-1).message, /another Pi session/);
+    await first.handlers.get("session_shutdown")({}, first.ctx);
+
+    await second.commands.get("autoresearch").handler("resume", second.ctx);
+    assert.equal(second.sentMessages.length, 1);
+    const budget = JSON.parse(await readFile(join(cwd, ".auto/model-budget.json"), "utf8"));
+    assert.equal(budget.spentUsd, 8);
+    assert.equal(budget.checkpoint.sessionId, "second");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a one-cent model budget pauses at exactly one cent after prior spend", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-precision-"));
+  try {
+    const branch = [{ type: "usage", usage: { cost: { total: 10 } } }];
+    const harness = createHarness({ cwd, branch });
+    await harness.commands.get("autoresearch").handler("--budget-usd 0.01 improve latency", harness.ctx);
+    branch.push({ type: "usage", usage: { cost: { total: 0.01 } } });
+    await harness.handlers.get("agent_before_settle")(
+      { outcome: "completed", entries: [], continue: false }, harness.ctx,
+    );
+    assert.match(harness.widgets.at(-1).widget.join("\n"), /\$0\.01 \/ \$0\.01/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("budgeted kickoff waits for unrelated Pi work before opening its checkpoint", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-busy-"));
+  try {
+    const branch = [];
+    const harness = createHarness({
+      cwd, branch, busy: true,
+      onWaitForIdle() {
+        branch.push({ type: "usage", usage: { cost: { total: 10 } } });
+      },
+    });
+    await harness.commands.get("autoresearch").handler("--budget-usd 1 improve latency", harness.ctx);
+    assert.equal(harness.sentMessages.length, 1);
+    assert.equal(harness.sentMessages[0].options.deliverAs, undefined);
+    await harness.handlers.get("agent_before_settle")(
+      { outcome: "completed", entries: [], continue: false }, harness.ctx,
+    );
+    assert.ok(harness.activeTools().includes("run_experiment"));
+    const budget = JSON.parse(await readFile(join(cwd, ".auto/model-budget.json"), "utf8"));
+    assert.equal(budget.spentUsd, 0);
+    assert.equal(budget.checkpoint.costUsd, 10);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -628,7 +683,7 @@ test("an unreadable model budget file pauses with its path", async () => {
   }
 });
 
-test("a budget pause during setup can resume with a higher budget", async () => {
+test("resume after a setup budget pause requires a higher limit and keeps earlier spend", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-autoresearch-budget-setup-"));
   try {
     const branch = [];
@@ -643,8 +698,18 @@ test("a budget pause during setup can resume with a higher budget", async () => 
     const reloaded = createHarness({ cwd, branch });
     await reloaded.handlers.get("session_start")({}, reloaded.ctx);
     assert.match(reloaded.widgets.at(-1).widget.join("\n"), /autoresearch paused/);
+    await reloaded.commands.get("autoresearch").handler("resume", reloaded.ctx);
+    assert.equal(reloaded.sentMessages.length, 0);
+
     await reloaded.commands.get("autoresearch").handler("resume --budget-usd 2", reloaded.ctx);
+    assert.equal(reloaded.sentMessages.length, 1);
     assert.match(reloaded.sentMessages[0].content, /^\/skill:autoresearch-create /);
+    assert.doesNotMatch(reloaded.sentMessages[0].content, /--budget-usd/);
+    branch.push({ type: "usage", usage: { cost: { total: 1 } } });
+    await reloaded.handlers.get("agent_before_settle")(
+      { outcome: "completed", entries: [], continue: false }, reloaded.ctx,
+    );
+    assert.match(reloaded.widgets.at(-1).widget.join("\n"), /\$2\.00 \/ \$2\.00/);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

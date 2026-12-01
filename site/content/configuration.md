@@ -28,7 +28,11 @@ The optional `.auto/config.json` file lives under the Pi session directory. Path
 
 Use `/autoresearch --budget-usd 10 <goal>` to override `maxModelCostUsd` for the experiment. If the budget runs out, use `/autoresearch resume --budget-usd 15` to raise the total threshold to $15. Plain resume keeps the recorded spend and threshold.
 
-Autoresearch checks Pi's recorded spend at turn boundaries. Spend can exceed the threshold between checks. When the threshold is reached, autoresearch aborts the current run and records its remaining spend when the run settles. External benchmark costs count only if Pi records them.
+Autoresearch checks Pi's recorded spend after turns. A turn can put you over budget. If you reach the budget, autoresearch stops the run and records any costs Pi reports while the run stops. Charges for running the benchmark, such as cloud compute, are separate.
+
+Autoresearch counts model calls from the experiment kickoff. Spend from before kickoff or while the experiment is paused is excluded. Reload and new metric segments keep the recorded spend. To continue in another Pi session, pause or close the current session first.
+
+Autoresearch keeps the budget file local and leaves it out of automatic experiment commits. The `clear` command removes it with the run log.
 
 ## Session files
 
@@ -112,7 +116,7 @@ For reproducible installs, pin a version you have reviewed, for example:
 pi install npm:pi-autoresearch@1.7.0
 ```
 
-Published npm releases include provenance attestations. Use provider-enforced limits if you need a strict cap on provider spend.
+Published npm releases include provenance attestations. Provider-side spending limits and `maxIterations` can bound the cost of an unattended session.
 
 ## Keyboard shortcuts (opt-in)
 

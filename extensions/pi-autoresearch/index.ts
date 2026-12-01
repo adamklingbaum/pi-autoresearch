@@ -58,8 +58,8 @@ import {
   buildAutoresearchCompactionSummary,
 } from "./compaction.ts";
 import { resolveAutoresearchShortcuts, SHORTCUT_ACTIONS } from "./shortcuts.ts";
-import { getAutoresearchArgumentCompletions, isHelpRequest, isSubcommandName, renderAutoresearchHelp } from "./commands.ts";
-import { modelBudgetPath, updateModelBudget } from "./model-budget.ts";
+import { getAutoresearchArgumentCompletions, isHelpRequest, parseAutoresearchArgs, renderAutoresearchHelp } from "./commands.ts";
+import { modelBudgetPath, updateModelBudget, type BudgetAction } from "./model-budget.ts";
 import { sessionFilePath, sessionFileCandidates, ensureParentDir, AUTO_DIR } from "./paths.ts";
 import {
   createLoopState,
@@ -209,7 +209,6 @@ interface AutoresearchRuntime {
 }
 
 const AUTORESEARCH_RESUME_MESSAGE = "pi-autoresearch.resume";
-const BUDGET_USAGE = "Use /autoresearch --budget-usd <amount> <goal> or /autoresearch resume --budget-usd <amount>.";
 
 interface AutoresearchResumeDetails {
   turn: number;
@@ -530,6 +529,11 @@ function readConfig(cwd: string): AutoresearchConfig {
   } catch {
     return {};
   }
+}
+
+function readModelBudgetDefault(cwd: string): number | undefined {
+  const usd = readConfig(cwd).maxModelCostUsd;
+  return typeof usd === "number" && Number.isFinite(usd) && usd > 0 ? usd : undefined;
 }
 
 /** Read maxExperiments from the config file (if it exists) */
@@ -1203,12 +1207,11 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
   const isAutoresearchActive = (runtime: AutoresearchRuntime): boolean =>
     isLoopActive(runtime.loop);
 
-  const trackModelBudget = (ctx: ExtensionContext, tracking: boolean, overrideUsd?: number): string | null => {
-    const configuredUsd = readConfig(ctx.cwd).maxModelCostUsd;
-    const defaultUsd = typeof configuredUsd === "number" && Number.isFinite(configuredUsd) && configuredUsd > 0
-      ? configuredUsd
-      : undefined;
-    return updateModelBudget(ctx, resolveWorkDir(ctx.cwd), tracking, defaultUsd, overrideUsd);
+  const trackModelBudget = (ctx: ExtensionContext, action: BudgetAction): string | null => {
+    const stop = updateModelBudget(ctx, resolveWorkDir(ctx.cwd), action, readModelBudgetDefault(ctx.cwd));
+    if (!stop) return null;
+    if (stop.type === "error") return stop.message;
+    return `Model budget reached ($${stop.spendUsd.toFixed(2)} / $${stop.limitUsd.toFixed(2)})`;
   };
 
   const currentStopReason = (runtime: AutoresearchRuntime): string | null =>
@@ -1263,7 +1266,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
     const nowActive = isLoopActive(runtime.loop);
     // If the pause aborts a turn, its last usage can arrive before settlement.
     if (wasActive && !nowActive && !effects.some((effect) => effect.type === "abort")) {
-      runtime.modelBudgetStop = trackModelBudget(ctx, false);
+      runtime.modelBudgetStop = trackModelBudget(ctx, { type: "close" });
     }
     if (nowActive && runtime.iterationStartedAt === undefined) runtime.iterationStartedAt = Date.now();
     if (options?.forceSyncTools || wasActive !== nowActive) {
@@ -1288,10 +1291,10 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
     return boundaryContinue;
   };
 
-  const pauseAtModelBudget = (ctx: ExtensionContext): boolean => {
+  const pauseAtModelBudget = (ctx: ExtensionContext, action: "open" | "record"): boolean => {
     const runtime = getRuntime(ctx);
     if (!isAutoresearchActive(runtime)) return false;
-    const reason = trackModelBudget(ctx, true);
+    const reason = trackModelBudget(ctx, { type: action });
     if (!reason) return false;
     runtime.modelBudgetStop = reason;
     dispatchLoop(ctx, { type: "model_budget_reached", reason, inActiveRun: !ctx.isIdle() });
@@ -1528,12 +1531,12 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
       .map(autoresearchActivationData)
       .filter((data) => data && samePath(data.workDir!, workDir)).at(-1);
     if (!shouldActivate && lastActivation?.paused && (hasSessionFiles || hasBudgetActivation)) {
-      runtime.modelBudgetStop = trackModelBudget(ctx, false);
+      runtime.modelBudgetStop = trackModelBudget(ctx, { type: "close" });
       dispatchLoop(ctx, { type: "pause" });
     }
     if (hasSessionFiles) sessionsWithFiles.add(getSessionKey(ctx));
 
-    if (!pauseAtModelBudget(ctx)) updateWidget(ctx);
+    if (!pauseAtModelBudget(ctx, "open")) updateWidget(ctx);
   };
 
   const updateWidget = (ctx: ExtensionContext) => {
@@ -1672,7 +1675,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
     clearOverlay();
   });
   pi.on("session_shutdown", async (_e, ctx) => {
-    trackModelBudget(ctx, false);
+    trackModelBudget(ctx, { type: "close" });
     clearSessionUi(ctx);
     runtimeStore.clear(getSessionKey(ctx));
     sessionsWithFiles.delete(getSessionKey(ctx));
@@ -1722,7 +1725,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
 
   pi.on("turn_end", async (event, ctx) => {
     const recovered = event.outcome === "completed" && recoverModeFromSessionFiles(ctx);
-    if (pauseAtModelBudget(ctx)) return;
+    if (pauseAtModelBudget(ctx, "record")) return;
     const runtime = getRuntime(ctx);
     refreshConfigLimits(ctx.cwd, runtime.state);
     const stopReason = currentStopReason(runtime);
@@ -1758,7 +1761,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
   // Final actionable boundary: fires only after Pi has finished retries,
   // auto-compaction, and queued user follow-ups.
   pi.on("agent_before_settle", async (event, ctx) => {
-    if (pauseAtModelBudget(ctx)) return;
+    if (pauseAtModelBudget(ctx, "record")) return;
     const runtime = getRuntime(ctx);
     refreshConfigLimits(ctx.cwd, runtime.state);
     const cont = dispatchLoop(ctx, {
@@ -1773,7 +1776,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
     dispatchLoop(ctx, { type: "agent_settled", aborted: event.aborted });
     const runtime = getRuntime(ctx);
     if (!isAutoresearchActive(runtime)) {
-      const reason = trackModelBudget(ctx, false);
+      const reason = trackModelBudget(ctx, { type: "close" });
       if (reason && runtime.loop.phase === "paused" && reason !== runtime.modelBudgetStop) {
         runtime.modelBudgetStop = reason;
         updateWidget(ctx);
@@ -1791,7 +1794,7 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
       activateFromCreateSkill(ctx);
     }
     recoverModeFromSessionFiles(ctx);
-    pauseAtModelBudget(ctx);
+    pauseAtModelBudget(ctx, "open");
     const runtime = getRuntime(ctx);
     const sections = event.systemPromptOptions?.sections;
 
@@ -2600,6 +2603,9 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
           // ignore
         }
         if (sessionPaths.length > 0) {
+          // The local budget checkpoint includes a Pi session ID and spend.
+          const budgetPath = path.relative(workDir, modelBudgetPath(workDir)).split(path.sep).join("/");
+          sessionPaths.push(`:(exclude,literal)${budgetPath}`, `:(exclude,literal)${budgetPath}.lock`);
           const stageAuto = await pi.exec("git", ["add", "-A", "--", ...sessionPaths], execOpts);
           if (stageAuto.code === 0) {
             const diffAuto = await pi.exec("git", ["diff", "--cached", "--quiet", "--", ...sessionPaths], execOpts);
@@ -3387,31 +3393,15 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
     getArgumentCompletions: getAutoresearchArgumentCompletions,
     handler: async (args, ctx) => {
       const runtime = getRuntime(ctx);
-      let trimmedArgs = (args ?? "").trim();
-      const budgetFlag = /^(?:(resume)\s+)?--budget-usd(?=\s|$)(?:\s+(\S+))?/i.exec(trimmedArgs);
-      let overrideUsd: number | undefined;
-      if (budgetFlag) {
-        const amount = budgetFlag[2] ?? "";
-        overrideUsd = Number(amount);
-        if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(amount) || !Number.isFinite(overrideUsd) || overrideUsd <= 0) {
-          ctx.ui.notify("--budget-usd requires a positive dollar amount.", "error");
-          return;
-        }
-        const rest = trimmedArgs.slice(budgetFlag[0].length).trimStart();
-        if (budgetFlag[1] && rest) {
-          ctx.ui.notify(BUDGET_USAGE, "error");
-          return;
-        }
-        trimmedArgs = budgetFlag[1] ?? rest;
-      }
-      const command = trimmedArgs.toLowerCase();
-      if (/(?:^|\s)--budget-usd(?:[\s=]|$)/i.test(trimmedArgs) ||
-          (budgetFlag && !budgetFlag[1] && command !== "" && (command === "on" || isSubcommandName(command) || isHelpRequest(command)))) {
-        ctx.ui.notify(BUDGET_USAGE, "error");
+      const parsed = parseAutoresearchArgs(args ?? "");
+      if ("error" in parsed) {
+        ctx.ui.notify(parsed.error, "error");
         return;
       }
+      const { args: trimmedArgs, budget } = parsed;
+      const command = trimmedArgs.toLowerCase();
 
-      if (!budgetFlag && isHelpRequest(command)) {
+      if (!budget && isHelpRequest(command)) {
         ctx.ui.notify(renderAutoresearchHelp(), "info");
         return;
       }
@@ -3443,6 +3433,11 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
 
       if (command === "clear") {
         const workDir = resolveWorkDir(ctx.cwd);
+        const budgetError = trackModelBudget(ctx, { type: "clear" });
+        if (budgetError) {
+          ctx.ui.notify(budgetError, "error");
+          return;
+        }
         const jsonlPaths = sessionFileCandidates(workDir, "log");
         const paused = hasAutoresearchRules(ctx);
         recordAutoresearchActivation(workDir, false, paused);
@@ -3467,12 +3462,6 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
           }
         }
 
-        try {
-          fs.rmSync(modelBudgetPath(workDir), { force: true });
-        } catch (error) {
-          ctx.ui.notify(`Failed to clear the model budget: ${error instanceof Error ? error.message : String(error)}`, "error");
-          return;
-        }
         if (deletedPaths.length > 0) {
           ctx.ui.notify(`Deleted ${deletedPaths.join(", ")}. Autoresearch ${paused ? "paused" : "OFF"}`, "info");
         } else {
@@ -3488,18 +3477,23 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
         return;
       }
 
+      // Slash commands run during streaming, before their kickoff can run.
+      if (!isAutoresearchActive(runtime) && !ctx.isIdle() &&
+          (budget || readModelBudgetDefault(ctx.cwd) !== undefined || fs.existsSync(modelBudgetPath(workDir)))) {
+        await ctx.waitForIdle();
+      }
       if (isAutoresearchActive(runtime)) {
-        ctx.ui.notify(budgetFlag
-          ? `Autoresearch already active — the model budget was not changed. Use '/autoresearch pause', then '/autoresearch resume --budget-usd ${budgetFlag[2]}'.`
+        ctx.ui.notify(budget
+          ? `Autoresearch already active — the model budget was not changed. Use '/autoresearch pause', then '/autoresearch resume --budget-usd ${budget.amount}'.`
           : "Autoresearch already active — use '/autoresearch pause' to pause or finalize to stop", "info");
         return;
       }
 
-      runtime.modelBudgetStop = trackModelBudget(ctx, true, overrideUsd);
+      runtime.modelBudgetStop = trackModelBudget(ctx, { type: "open", overrideUsd: budget?.usd });
       if (runtime.modelBudgetStop) {
         recordAutoresearchActivation(workDir, false, true);
         dispatchLoop(ctx, { type: "model_budget_reached", reason: runtime.modelBudgetStop }, { forceSyncTools: true });
-        trackModelBudget(ctx, false);
+        trackModelBudget(ctx, { type: "close" });
         updateWidget(ctx);
         return;
       }

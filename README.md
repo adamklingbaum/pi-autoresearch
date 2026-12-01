@@ -451,9 +451,7 @@ Autoresearch loops run autonomously and can burn through tokens. Three ways to c
    /autoresearch resume --budget-usd 15
    ```
 
-   Autoresearch checks the budget after each turn and pauses when you reach it. A turn can put you over budget. Autoresearch also records any costs Pi reports while the run stops. Charges from running the benchmark, such as cloud compute, are separate.
-
-   Autoresearch saves spending and the flag override in `.auto/model-budget.json`. Resume, reload, and new metric segments keep the recorded spend. If you reach the budget, raise it before resuming. The `clear` command removes the budget file and the run log.
+   Autoresearch pauses after a turn if you reach the budget. A turn can put you over budget. See the [configuration reference](site/content/configuration.md#model-budget) for what counts and how to resume.
 
 ## License
 
