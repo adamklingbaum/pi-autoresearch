@@ -3495,10 +3495,9 @@ export default function autoresearchExtension(pi: ExtensionAPI) {
 
       runtime.modelBudgetStop = trackModelBudget(ctx, true, overrideUsd);
       if (runtime.modelBudgetStop) {
-        const wasRunning = runtime.loop.phase === "running";
         recordAutoresearchActivation(workDir, false, true);
         dispatchLoop(ctx, { type: "model_budget_reached", reason: runtime.modelBudgetStop }, { forceSyncTools: true });
-        if (!wasRunning) trackModelBudget(ctx, false);
+        trackModelBudget(ctx, false);
         updateWidget(ctx);
         return;
       }
