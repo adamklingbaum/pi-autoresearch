@@ -58,7 +58,7 @@ Then start the loop inside pi:
 | `/autoresearch resume` | Resume a paused session without resetting its baseline or history. |
 | `/autoresearch off` | Legacy alias: pauses rather than turning off when `.auto/prompt.md` exists. |
 | `/autoresearch finalize` | Stop the loop (including a paused loop), then load the finalize skill when experiments exist. A recorded finalization stays stopped even if the playbook remains. |
-| `/autoresearch clear` | Delete `.auto/log.jsonl` and reset results; remains visibly paused when the playbook exists. |
+| `/autoresearch clear` | Delete `.auto/log.jsonl` and `.auto/model-budget.json` and reset results; remains visibly paused when the playbook exists. |
 | `/autoresearch export` | Open a live dashboard in your browser. Auto-updates as experiments run. |
 | `/autoresearch dashboard` | Open the fullscreen scrollable dashboard overlay in the terminal. Navigate with `↑`/`↓`/`j`/`k`, `PageUp`/`PageDown`/`u`/`d`, `g`/`G` for top/bottom, `Escape` or `q` to close. |
 
@@ -311,6 +311,7 @@ Create `.auto/config.json` in your pi session directory to customize behavior:
 |-------|------|-------------|
 | `workingDir` | string | Override the directory for all autoresearch operations — file I/O, command execution, and git. Supports absolute or relative paths (resolved against the pi session cwd). The config file itself always stays under the session cwd. Fails if the directory doesn't exist. |
 | `maxIterations` | number | Maximum experiments before auto-stopping. The agent is told to stop and won't run more experiments until a new segment is initialized. |
+| `maxModelCostUsd` | positive number | Pause threshold for estimated Pi model spend, in US dollars. |
 | `compactEvery` | number | Optional periodic deterministic compaction cadence: every N logged experiments, emit a lossless persisted-state compaction boundary (`firstKeptEntryId: null`) so each window starts with fresh context. |
 | `compactAtPercent` | number \| `false` | Context-window percentage ceiling for deterministic compaction between experiments (default `70`). Set `0` or `false` to disable. |
 | `compactAtTokens` | number \| `false` | Optional absolute token ceiling override instead of `compactAtPercent`. Set `0` or `false` to disable automatic compaction. |
@@ -434,7 +435,7 @@ For reproducible installs, pin a version you have reviewed, for example `pi inst
 
 ## Controlling costs
 
-Autoresearch loops run autonomously and can burn through tokens. Two ways to cap spend:
+Autoresearch loops run autonomously and can burn through tokens. Three ways to cap spend:
 
 - **API key limits** — most providers let you set per-key or monthly budgets. Check your provider's dashboard.
 - **`maxIterations`** — cap experiments per session in `.auto/config.json`:
@@ -443,6 +444,14 @@ Autoresearch loops run autonomously and can burn through tokens. Two ways to cap
      "maxIterations": 30
    }
    ```
+- **`maxModelCostUsd`** — set a dollar budget for the model calls that Pi records. Set it in `.auto/config.json` or pass `--budget-usd` to override it for an experiment:
+
+   ```text
+   /autoresearch --budget-usd 10 optimize unit test runtime
+   /autoresearch resume --budget-usd 15
+   ```
+
+   Autoresearch pauses after a turn if you reach the budget. A turn can put you over budget. See the [configuration reference](site/content/configuration.md#model-budget) for what counts and how to resume.
 
 ## License
 

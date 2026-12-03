@@ -42,6 +42,7 @@ export type LoopEvent =
   | { readonly type: "activate"; readonly inActiveRun?: boolean; readonly resetTurns?: boolean }
   | { readonly type: "deactivate"; readonly inActiveRun?: boolean }
   | { readonly type: "pause"; readonly inActiveRun?: boolean }
+  | { readonly type: "model_budget_reached"; readonly reason: string; readonly inActiveRun?: boolean }
   | { readonly type: "segment_reset" }
   | { readonly type: "agent_start" }
   | { readonly type: "experiment_started"; readonly startedAt: number; readonly command: string }
@@ -141,6 +142,14 @@ export function transitionLoop(state: LoopState, event: LoopEvent): LoopTransiti
       return transition(
         { ...clearedState("paused"), autoResumeTurns: state.autoResumeTurns },
         event.inActiveRun || state.phase === "running" ? [{ type: "abort" }] : NO_EFFECTS,
+      );
+
+    case "model_budget_reached":
+      return transition(
+        clearedState("paused"),
+        event.inActiveRun || state.phase === "running"
+          ? [{ type: "notify_stop", reason: event.reason }, { type: "abort" }]
+          : [{ type: "notify_stop", reason: event.reason }],
       );
 
     case "deactivate": {

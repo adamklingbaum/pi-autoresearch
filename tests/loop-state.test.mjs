@@ -182,6 +182,19 @@ test("Esc latches pause before work, after a logged experiment, and during a pro
   }
 });
 
+test("a model budget pause aborts an in-flight run and stays paused through settlement", () => {
+  const notify = { type: "notify_stop", reason: "Model budget reached" };
+  const running = runSequence([{ type: "activate" }, { type: "agent_start" }, { type: "experiment_logged", limitReached: false }]).state;
+  const paused = step(running, { type: "model_budget_reached", reason: notify.reason });
+  assert.equal(paused.state.phase, "paused");
+  assert.deepEqual(paused.effects, [notify, { type: "abort" }]);
+  assert.equal(step(paused.state, { type: "agent_settled", aborted: true }).state.phase, "paused");
+
+  const idle = runSequence([{ type: "activate" }]).state;
+  assert.deepEqual(step(idle, { type: "model_budget_reached", reason: notify.reason }).effects, [notify]);
+  assert.deepEqual(step(idle, { type: "model_budget_reached", reason: notify.reason, inActiveRun: true }).effects, [notify, { type: "abort" }]);
+});
+
 test("native retries may complete more low-level runs; only exhausted recovery pauses", () => {
   const running = runSequence([
     { type: "activate" }, { type: "agent_start" },

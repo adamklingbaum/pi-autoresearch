@@ -17,11 +17,28 @@ The optional `.auto/config.json` file lives under the Pi session directory. Path
 | --- | --- | --- |
 | `workingDir` | string | Runs file operations, Git, hooks, and experiments in another existing directory. Relative paths resolve from the Pi session directory. |
 | `maxIterations` | number | Stops continuation after this many logged experiments, visibly pausing playbook-backed sessions. Start a new segment or raise the limit to continue. |
+| `maxModelCostUsd` | positive number | Pause threshold for estimated Pi model spend, in US dollars. |
 | `compactEvery` | number | Optional periodic deterministic compaction cadence: every N logged experiments, emit a lossless persisted-state compaction boundary (`firstKeptEntryId: null`). |
 | `compactAtPercent` | number \| `false` | Context-window percentage ceiling for deterministic compaction between experiments (default `70`). Set `0` or `false` to disable. |
 | `compactAtTokens` | number \| `false` | Optional absolute token ceiling override instead of `compactAtPercent`. Set `0` or `false` to disable automatic compaction. |
 
 > **Important:** The config file remains in the session directory even when `workingDir` points elsewhere.
+
+### Model budget
+
+Use `/autoresearch --budget-usd 10 <goal>` to override `maxModelCostUsd` for the experiment. If the budget runs out, use `/autoresearch resume --budget-usd 15` to raise the total threshold to $15. Plain resume keeps the recorded spend and threshold.
+
+Autoresearch checks Pi's recorded spend after turns. A turn can put you over budget. If you reach the budget, autoresearch stops the run and records any costs Pi reports while the run stops. Charges for running the benchmark, such as cloud compute, are separate.
+
+Autoresearch counts model calls from the experiment kickoff. Spend from before kickoff or while the experiment is paused is excluded. Reload and new metric segments keep the recorded spend. To continue in another Pi session, pause or close the current session first.
+
+Only one Pi session at a time can own the budget. If a session that owns the budget exits without closing (for example, after a crash), other sessions report that the budget is in use. To recover:
+
+1. Reopen the owning Pi session. This saves its spend and lets you pause or close it.
+2. If you cannot reopen it, first make sure that its Pi process is gone. Then remove only the `checkpoint` field from `.auto/model-budget.json`. This keeps the recorded spend. Spend from the lost session after its last update is not counted.
+3. If the error names `.auto/model-budget.json.lock` and no Pi process is updating the budget, delete that lock file. The recorded spend is kept.
+
+Autoresearch keeps the budget file local and leaves it out of automatic experiment commits. The `clear` command removes it with the run log.
 
 ## Session files
 
@@ -32,6 +49,7 @@ The create skill writes the two required files. Add ideas, checks, and hooks onl
 | `.auto/prompt.md` | Generated | Objective, metric, scope, constraints, tried ideas, dead ends, and useful findings. This is the handoff across context resets. |
 | `.auto/measure.sh` | Generated | Runs the benchmark and prints one or more `METRIC name=number` lines. |
 | `.auto/log.jsonl` | Managed | Append-only session history. Do not hand-edit it while a session is running. |
+| `.auto/model-budget.json` | Managed | Recorded model spend, budget override, and Pi session checkpoint. The `clear` command removes this file. |
 | `.auto/ideas.md` | Optional | A backlog for promising optimizations that are too complex or distracting to pursue immediately. Resuming agents prune tried ideas and experiment with what remains. |
 | `.auto/checks.sh` | Optional | Tests, type checks, or lint that run after a passing benchmark. A failure blocks the keep without changing the measured metric. |
 | `.auto/hooks/before.sh` | Optional | Receives session JSON before the next iteration. Stdout becomes a steer message for the agent. |
@@ -168,7 +186,7 @@ chmod +x .auto/hooks/before.sh .auto/hooks/after.sh
 - **`/autoresearch resume`** — Resume without erasing history or resetting the baseline.
 - **`/autoresearch off`** — Legacy alias; pauses when the playbook exists rather than silently turning off.
 - **`/autoresearch finalize`** — Stop the loop, then turn kept experiments into reviewable branches with the finalize skill. Finalization remains stopped even with the playbook present.
-- **`/autoresearch clear`** — Delete the log and reset results; remains visibly paused if the playbook exists. Delete `.auto/` or finalize to stop a playbook-backed session.
+- **`/autoresearch clear`** — Delete the log and model budget file and reset results; remains visibly paused if the playbook exists. Delete `.auto/` or finalize to stop a playbook-backed session.
 - **`/autoresearch export`** — Open the live browser dashboard and export a shareable result image.
 - **`/autoresearch dashboard`** — Open the fullscreen, scrollable dashboard in the terminal.
 - **`/autoresearch help`** — List the subcommands and examples without activating autoresearch mode.
